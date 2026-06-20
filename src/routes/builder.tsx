@@ -219,10 +219,11 @@ function ProtocolGroup({
     lilac: "bg-lilac text-lilac-foreground",
   };
   const colorCls = colorMap[p.color];
+  return (
     <div className="rounded-xl border border-border/70 bg-card overflow-hidden">
       <button onClick={() => setOpen((v) => !v)} className="w-full flex items-center justify-between px-3 py-2.5 hover:bg-secondary/60 transition">
         <div className="flex items-center gap-2">
-          <span className={`h-6 w-6 rounded-md ${colorBg} ${colorText} flex items-center justify-center`}>
+          <span className={`h-6 w-6 rounded-md ${colorCls} flex items-center justify-center`}>
             <Box className="h-3.5 w-3.5" />
           </span>
           <div className="text-left">
