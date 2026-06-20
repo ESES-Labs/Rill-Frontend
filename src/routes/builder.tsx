@@ -212,9 +212,13 @@ function ProtocolGroup({
   onDragStart: (e: React.DragEvent, p: Protocol, actionId: string) => void;
 }) {
   const [open, setOpen] = useState(true);
-  const colorBg = `bg-${p.color}`;
-  const colorText = `text-${p.color}-foreground`;
-  return (
+  const colorMap: Record<string, string> = {
+    mint: "bg-mint text-mint-foreground",
+    peach: "bg-peach text-peach-foreground",
+    sky: "bg-sky text-sky-foreground",
+    lilac: "bg-lilac text-lilac-foreground",
+  };
+  const colorCls = colorMap[p.color];
     <div className="rounded-xl border border-border/70 bg-card overflow-hidden">
       <button onClick={() => setOpen((v) => !v)} className="w-full flex items-center justify-between px-3 py-2.5 hover:bg-secondary/60 transition">
         <div className="flex items-center gap-2">
