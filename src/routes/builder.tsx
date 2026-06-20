@@ -1,0 +1,385 @@
+import { createFileRoute } from "@tanstack/react-router";
+import { useCallback, useMemo, useRef, useState } from "react";
+import ReactFlow, {
+  Background,
+  BackgroundVariant,
+  Controls,
+  MiniMap,
+  addEdge,
+  useEdgesState,
+  useNodesState,
+  type Connection,
+  type Edge,
+  type Node,
+  ReactFlowProvider,
+  useReactFlow,
+} from "reactflow";
+import { motion, AnimatePresence } from "framer-motion";
+import { Search, Download, Play, Box, ChevronRight, X, Bot, Code2, Terminal } from "lucide-react";
+import { SiteHeader } from "@/components/site-chrome";
+import { ActionNode, TriggerNode, OutputNode, type ActionNodeData } from "@/components/flow/nodes";
+import { PROTOCOLS, type Protocol } from "@/lib/protocols";
+
+export const Route = createFileRoute("/builder")({
+  component: BuilderPage,
+});
+
+const nodeTypes = { action: ActionNode, trigger: TriggerNode, output: OutputNode };
+
+const initialNodes: Node[] = [
+  { id: "trigger", type: "trigger", position: { x: 40, y: 180 }, data: { label: "Agent prompt", sub: "Describe the goal" } },
+  { id: "output", type: "output", position: { x: 720, y: 180 }, data: { label: "MCP Server", sub: "Auto-generated" } },
+];
+const initialEdges: Edge[] = [];
+
+function BuilderPage() {
+  return (
+    <ReactFlowProvider>
+      <Builder />
+    </ReactFlowProvider>
+  );
+}
+
+function Builder() {
+  const [nodes, setNodes, onNodesChange] = useNodesState(initialNodes);
+  const [edges, setEdges, onEdgesChange] = useEdgesState(initialEdges);
+  const [search, setSearch] = useState("");
+  const [exportOpen, setExportOpen] = useState(false);
+  const idRef = useRef(1);
+  const { project } = useReactFlow();
+
+  const onConnect = useCallback((c: Connection) => setEdges((es) => addEdge({ ...c, animated: true }, es)), [setEdges]);
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return PROTOCOLS;
+    return PROTOCOLS.map((p) => ({
+      ...p,
+      actions: p.actions.filter(
+        (a) => a.name.toLowerCase().includes(q) || p.name.toLowerCase().includes(q) || p.category.toLowerCase().includes(q),
+      ),
+    })).filter((p) => p.actions.length > 0);
+  }, [search]);
+
+  const addAction = useCallback(
+    (p: Protocol, actionId: string) => {
+      const action = p.actions.find((a) => a.id === actionId);
+      if (!action) return;
+      const id = `n_${idRef.current++}`;
+      const data: ActionNodeData = {
+        protocol: p.name,
+        protocolId: p.id,
+        action: action.name,
+        description: action.description,
+        color: p.color,
+        inputs: action.inputs,
+      };
+      // place in the visible canvas center-ish
+      const pos = project({ x: 280 + Math.random() * 60, y: 120 + Math.random() * 120 });
+      setNodes((nds) =>
+        nds.concat({ id, type: "action", position: pos, data } as Node)
+      );
+    },
+    [project, setNodes],
+  );
+
+  const onDragStart = (e: React.DragEvent, p: Protocol, actionId: string) => {
+    e.dataTransfer.setData("application/conduit", JSON.stringify({ protocolId: p.id, actionId }));
+    e.dataTransfer.effectAllowed = "move";
+  };
+
+  const onDrop = useCallback(
+    (e: React.DragEvent) => {
+      e.preventDefault();
+      const raw = e.dataTransfer.getData("application/conduit");
+      if (!raw) return;
+      const { protocolId, actionId } = JSON.parse(raw);
+      const p = PROTOCOLS.find((x) => x.id === protocolId);
+      if (!p) return;
+      const action = p.actions.find((a) => a.id === actionId);
+      if (!action) return;
+      const bounds = (e.currentTarget as HTMLElement).getBoundingClientRect();
+      const pos = project({ x: e.clientX - bounds.left, y: e.clientY - bounds.top });
+      const id = `n_${idRef.current++}`;
+      const data: ActionNodeData = {
+        protocol: p.name,
+        protocolId: p.id,
+        action: action.name,
+        description: action.description,
+        color: p.color,
+        inputs: action.inputs,
+      };
+      setNodes((nds) => nds.concat({ id, type: "action", position: pos, data } as Node));
+    },
+    [project, setNodes],
+  );
+
+  const onDragOver = useCallback((e: React.DragEvent) => {
+    e.preventDefault();
+    e.dataTransfer.dropEffect = "move";
+  }, []);
+
+  return (
+    <div className="min-h-screen flex flex-col">
+      <SiteHeader />
+      <div className="flex-1 flex">
+        {/* Sidebar */}
+        <aside className="w-[320px] shrink-0 border-r border-border/60 bg-card/40 backdrop-blur flex flex-col">
+          <div className="p-4 border-b border-border/60">
+            <div className="text-xs uppercase tracking-widest text-muted-foreground">Library</div>
+            <h2 className="mt-1 font-display text-2xl tracking-tight">Sui Protocols</h2>
+            <div className="mt-3 relative">
+              <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+              <input
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Search actions…"
+                className="w-full rounded-lg bg-background border border-border pl-9 pr-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary/40"
+              />
+            </div>
+          </div>
+          <div className="flex-1 overflow-y-auto p-3 space-y-3">
+            {filtered.map((p) => (
+              <ProtocolGroup key={p.id} p={p} onAdd={addAction} onDragStart={onDragStart} />
+            ))}
+            {filtered.length === 0 && (
+              <div className="text-sm text-muted-foreground text-center py-12">No matching actions.</div>
+            )}
+          </div>
+        </aside>
+
+        {/* Canvas */}
+        <main className="flex-1 relative">
+          <div className="absolute top-3 right-3 z-10 flex gap-2">
+            <button
+              className="inline-flex items-center gap-2 rounded-full bg-card border border-border px-4 py-2 text-sm font-medium shadow-[var(--shadow-soft)] hover:bg-secondary transition"
+              onClick={() => alert("Testnet simulation coming up — wire your flow first.")}
+            >
+              <Play className="h-4 w-4" /> Simulate
+            </button>
+            <button
+              onClick={() => setExportOpen(true)}
+              className="inline-flex items-center gap-2 rounded-full bg-foreground text-background px-4 py-2 text-sm font-medium shadow-[var(--shadow-float)] hover:opacity-90 transition"
+            >
+              <Download className="h-4 w-4" /> Export
+            </button>
+          </div>
+
+          <div className="absolute inset-0" onDrop={onDrop} onDragOver={onDragOver}>
+            <ReactFlow
+              nodes={nodes}
+              edges={edges}
+              onNodesChange={onNodesChange}
+              onEdgesChange={onEdgesChange}
+              onConnect={onConnect}
+              nodeTypes={nodeTypes as any}
+              fitView
+              proOptions={{ hideAttribution: true }}
+              defaultEdgeOptions={{ animated: true }}
+            >
+              <Background variant={BackgroundVariant.Dots} gap={22} size={1.2} color="oklch(0.85 0.02 90)" />
+              <Controls showInteractive={false} />
+              <MiniMap
+                pannable
+                zoomable
+                style={{ background: "var(--color-card)", borderRadius: 12, border: "1px solid var(--color-border)" }}
+                nodeColor={(n) => {
+                  const c = (n.data as ActionNodeData)?.color;
+                  if (c === "mint") return "oklch(0.9 0.06 165)";
+                  if (c === "peach") return "oklch(0.9 0.06 50)";
+                  if (c === "sky") return "oklch(0.9 0.06 230)";
+                  if (c === "lilac") return "oklch(0.9 0.06 305)";
+                  return "oklch(0.7 0.02 250)";
+                }}
+              />
+            </ReactFlow>
+          </div>
+        </main>
+      </div>
+
+      <AnimatePresence>{exportOpen && <ExportDialog nodes={nodes} onClose={() => setExportOpen(false)} />}</AnimatePresence>
+    </div>
+  );
+}
+
+function ProtocolGroup({
+  p,
+  onAdd,
+  onDragStart,
+}: {
+  p: Protocol;
+  onAdd: (p: Protocol, actionId: string) => void;
+  onDragStart: (e: React.DragEvent, p: Protocol, actionId: string) => void;
+}) {
+  const [open, setOpen] = useState(true);
+  const colorMap: Record<string, string> = {
+    mint: "bg-mint text-mint-foreground",
+    peach: "bg-peach text-peach-foreground",
+    sky: "bg-sky text-sky-foreground",
+    lilac: "bg-lilac text-lilac-foreground",
+  };
+  const colorCls = colorMap[p.color];
+  return (
+    <div className="rounded-xl border border-border/70 bg-card overflow-hidden">
+      <button onClick={() => setOpen((v) => !v)} className="w-full flex items-center justify-between px-3 py-2.5 hover:bg-secondary/60 transition">
+        <div className="flex items-center gap-2">
+          <span className={`h-6 w-6 rounded-md ${colorCls} flex items-center justify-center`}>
+            <Box className="h-3.5 w-3.5" />
+          </span>
+          <div className="text-left">
+            <div className="text-sm font-semibold leading-tight">{p.name}</div>
+            <div className="text-[11px] text-muted-foreground">{p.category}</div>
+          </div>
+        </div>
+        <ChevronRight className={`h-4 w-4 text-muted-foreground transition-transform ${open ? "rotate-90" : ""}`} />
+      </button>
+      <AnimatePresence initial={false}>
+        {open && (
+          <motion.div
+            initial={{ height: 0, opacity: 0 }}
+            animate={{ height: "auto", opacity: 1 }}
+            exit={{ height: 0, opacity: 0 }}
+            transition={{ duration: 0.2 }}
+            className="overflow-hidden border-t border-border/60"
+          >
+            <div className="p-2 space-y-1">
+              {p.actions.map((a) => (
+                <div
+                  key={a.id}
+                  draggable
+                  onDragStart={(e) => onDragStart(e, p, a.id)}
+                  onDoubleClick={() => onAdd(p, a.id)}
+                  className="group flex items-center justify-between gap-2 rounded-lg px-2.5 py-2 hover:bg-secondary/70 cursor-grab active:cursor-grabbing"
+                >
+                  <div>
+                    <div className="text-sm font-medium leading-tight">{a.name}</div>
+                    <div className="text-[11px] text-muted-foreground line-clamp-1">{a.description}</div>
+                  </div>
+                  <button
+                    onClick={() => onAdd(p, a.id)}
+                    className="opacity-0 group-hover:opacity-100 transition text-[11px] rounded-md border border-border bg-background px-2 py-1"
+                  >
+                    Add
+                  </button>
+                </div>
+              ))}
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+}
+
+function ExportDialog({ nodes, onClose }: { nodes: Node[]; onClose: () => void }) {
+  const [tab, setTab] = useState<"mcp" | "skill" | "cli">("mcp");
+  const actions = nodes.filter((n) => n.type === "action").map((n) => n.data as ActionNodeData);
+
+  const mcp = useMemo(() => {
+    const tools = actions.map((a) => ({
+      name: `${a.protocolId}_${a.action.toLowerCase().replace(/\s+/g, "_")}`,
+      description: a.description,
+      inputSchema: {
+        type: "object",
+        properties: Object.fromEntries(a.inputs.map((i) => [i.key, { type: i.type === "number" ? "number" : "string", description: i.label }])),
+        required: a.inputs.map((i) => i.key),
+      },
+    }));
+    return JSON.stringify({ name: "conduit-flow", version: "0.1.0", tools }, null, 2);
+  }, [actions]);
+
+  const cli = useMemo(() => {
+    return [
+      "# Conduit CLI — generated",
+      "conduit run <flow> [--input key=value ...]",
+      "",
+      "Available steps:",
+      ...actions.map((a, i) => `  ${i + 1}. ${a.protocol} · ${a.action}`),
+    ].join("\n");
+  }, [actions]);
+
+  const skill = useMemo(() => {
+    return [
+      "---",
+      "name: conduit-flow",
+      `description: Run a Conduit flow over ${actions.length} Sui actions.`,
+      "---",
+      "",
+      "## Steps",
+      ...actions.map((a, i) => `${i + 1}. **${a.protocol} — ${a.action}**: ${a.description}`),
+    ].join("\n");
+  }, [actions]);
+
+  const content = tab === "mcp" ? mcp : tab === "cli" ? cli : skill;
+
+  return (
+    <motion.div
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0 }}
+      className="fixed inset-0 z-50 bg-foreground/30 backdrop-blur-sm flex items-center justify-center p-4"
+      onClick={onClose}
+    >
+      <motion.div
+        initial={{ opacity: 0, y: 20, scale: 0.98 }}
+        animate={{ opacity: 1, y: 0, scale: 1 }}
+        exit={{ opacity: 0, y: 10, scale: 0.98 }}
+        transition={{ duration: 0.2 }}
+        onClick={(e) => e.stopPropagation()}
+        className="w-full max-w-3xl rounded-2xl bg-card border border-border shadow-[var(--shadow-float)] overflow-hidden"
+      >
+        <div className="flex items-center justify-between px-5 py-4 border-b border-border">
+          <div>
+            <div className="text-xs uppercase tracking-widest text-muted-foreground">Export flow</div>
+            <h3 className="font-display text-2xl tracking-tight">Ship to your agent</h3>
+          </div>
+          <button onClick={onClose} className="rounded-full p-1.5 hover:bg-secondary"><X className="h-4 w-4" /></button>
+        </div>
+        <div className="px-5 pt-4 flex gap-1">
+          {[
+            { id: "mcp", label: "MCP Server", icon: Bot },
+            { id: "skill", label: "Agent Skill", icon: Code2 },
+            { id: "cli", label: "CLI Tool", icon: Terminal },
+          ].map((t) => (
+            <button
+              key={t.id}
+              onClick={() => setTab(t.id as any)}
+              className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-sm transition ${
+                tab === t.id ? "bg-foreground text-background" : "text-muted-foreground hover:bg-secondary"
+              }`}
+            >
+              <t.icon className="h-3.5 w-3.5" /> {t.label}
+            </button>
+          ))}
+        </div>
+        <div className="p-5">
+          <pre className="rounded-xl bg-foreground/5 border border-border p-4 text-xs font-mono overflow-auto max-h-[420px] text-foreground/85">
+{content}
+          </pre>
+          <div className="mt-4 flex justify-end gap-2">
+            <button
+              onClick={() => navigator.clipboard.writeText(content)}
+              className="rounded-full border border-border bg-background px-4 py-2 text-sm hover:bg-secondary transition"
+            >
+              Copy
+            </button>
+            <button
+              onClick={() => {
+                const blob = new Blob([content], { type: "text/plain" });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement("a");
+                a.href = url;
+                a.download = tab === "mcp" ? "conduit-mcp.json" : tab === "cli" ? "conduit-cli.txt" : "conduit-skill.md";
+                a.click();
+                URL.revokeObjectURL(url);
+              }}
+              className="rounded-full bg-foreground text-background px-4 py-2 text-sm hover:opacity-90 transition"
+            >
+              Download
+            </button>
+          </div>
+        </div>
+      </motion.div>
+    </motion.div>
+  );
+}
