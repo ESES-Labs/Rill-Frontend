@@ -15,20 +15,49 @@ import ReactFlow, {
   useReactFlow,
 } from "reactflow";
 import { motion, AnimatePresence } from "framer-motion";
-import { Search, Download, Play, Box, ChevronRight, X, Bot, Code2, Terminal } from "lucide-react";
+import {
+  Search,
+  Download,
+  Play,
+  Box,
+  ChevronRight,
+  X,
+  Bot,
+  Code2,
+  Terminal,
+  Sparkles,
+  Shield,
+  Layers,
+} from "lucide-react";
 import { SiteHeader } from "@/components/site-chrome";
-import { ActionNode, TriggerNode, OutputNode, type ActionNodeData } from "@/components/flow/nodes";
+import {
+  ActionNode,
+  TriggerNode,
+  OutputNode,
+  PtbNode,
+  GuardrailNode,
+  type ActionNodeData,
+} from "@/components/flow/nodes";
 import { PROTOCOLS, type Protocol } from "@/lib/protocols";
+import { DiscoverDialog } from "@/components/flow/discover-dialog";
+import { SimulateDialog, DEFAULT_GUARDRAILS, type Guardrail } from "@/components/flow/simulate-dialog";
+import type { DiscoveredFunction, IntrospectionResult } from "@/lib/introspect";
 
 export const Route = createFileRoute("/builder")({
   component: BuilderPage,
 });
 
-const nodeTypes = { action: ActionNode, trigger: TriggerNode, output: OutputNode };
+const nodeTypes = {
+  action: ActionNode,
+  trigger: TriggerNode,
+  output: OutputNode,
+  ptb: PtbNode,
+  guardrail: GuardrailNode,
+};
 
 const initialNodes: Node[] = [
-  { id: "trigger", type: "trigger", position: { x: 40, y: 180 }, data: { label: "Agent prompt", sub: "Describe the goal" } },
-  { id: "output", type: "output", position: { x: 720, y: 180 }, data: { label: "MCP Server", sub: "Auto-generated" } },
+  { id: "trigger", type: "trigger", position: { x: 40, y: 200 }, data: { label: "Agent prompt", sub: "Describe the goal" } },
+  { id: "output", type: "output", position: { x: 920, y: 200 }, data: { label: "MCP Server", sub: "Auto-generated" } },
 ];
 const initialEdges: Edge[] = [];
 
@@ -45,10 +74,16 @@ function Builder() {
   const [edges, setEdges, onEdgesChange] = useEdgesState(initialEdges);
   const [search, setSearch] = useState("");
   const [exportOpen, setExportOpen] = useState(false);
+  const [discoverOpen, setDiscoverOpen] = useState(false);
+  const [simulateOpen, setSimulateOpen] = useState(false);
+  const [guardrails, setGuardrails] = useState<Guardrail[]>(DEFAULT_GUARDRAILS);
   const idRef = useRef(1);
   const { project } = useReactFlow();
 
-  const onConnect = useCallback((c: Connection) => setEdges((es) => addEdge({ ...c, animated: true }, es)), [setEdges]);
+  const onConnect = useCallback(
+    (c: Connection) => setEdges((es) => addEdge({ ...c, animated: true }, es)),
+    [setEdges],
+  );
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -56,7 +91,10 @@ function Builder() {
     return PROTOCOLS.map((p) => ({
       ...p,
       actions: p.actions.filter(
-        (a) => a.name.toLowerCase().includes(q) || p.name.toLowerCase().includes(q) || p.category.toLowerCase().includes(q),
+        (a) =>
+          a.name.toLowerCase().includes(q) ||
+          p.name.toLowerCase().includes(q) ||
+          p.category.toLowerCase().includes(q),
       ),
     })).filter((p) => p.actions.length > 0);
   }, [search]);
@@ -74,13 +112,39 @@ function Builder() {
         color: p.color,
         inputs: action.inputs,
       };
-      // place in the visible canvas center-ish
       const pos = project({ x: 280 + Math.random() * 60, y: 120 + Math.random() * 120 });
-      setNodes((nds) =>
-        nds.concat({ id, type: "action", position: pos, data } as Node)
-      );
+      setNodes((nds) => nds.concat({ id, type: "action", position: pos, data } as Node));
     },
     [project, setNodes],
+  );
+
+  const importDiscovered = useCallback(
+    (fns: DiscoveredFunction[], meta: IntrospectionResult) => {
+      const baseX = 320;
+      const baseY = 80;
+      const newNodes: Node[] = fns.map((f, i) => {
+        const id = `n_${idRef.current++}`;
+        const data: ActionNodeData = {
+          protocol: meta.protocol,
+          protocolId: meta.source.kind === "protocol" ? meta.source.value : meta.protocol.toLowerCase(),
+          action: f.name,
+          description: f.description,
+          color: f.color,
+          inputs: f.inputs.map((p) => ({ key: p.key, label: p.label, type: p.type })),
+          ports: { inputs: f.inputs, outputs: f.outputs },
+          discovered: true,
+          module: f.module,
+        };
+        return {
+          id,
+          type: "action",
+          position: { x: baseX + (i % 2) * 340, y: baseY + Math.floor(i / 2) * 260 },
+          data,
+        } as Node;
+      });
+      setNodes((nds) => nds.concat(newNodes));
+    },
+    [setNodes],
   );
 
   const onDragStart = (e: React.DragEvent, p: Protocol, actionId: string) => {
@@ -119,6 +183,31 @@ function Builder() {
     e.dataTransfer.dropEffect = "move";
   }, []);
 
+  const addPtb = () => {
+    const actionCount = nodes.filter((n) => n.type === "action").length || 2;
+    const id = `ptb_${idRef.current++}`;
+    setNodes((nds) =>
+      nds.concat({
+        id,
+        type: "ptb",
+        position: { x: 640, y: 460 },
+        data: { label: "Programmable Tx Block", steps: actionCount },
+      } as Node),
+    );
+  };
+
+  const addGuardrail = () => {
+    const id = `gr_${idRef.current++}`;
+    setNodes((nds) =>
+      nds.concat({
+        id,
+        type: "guardrail",
+        position: { x: 320, y: 480 },
+        data: { rules: guardrails.filter((g) => g.enabled).map((g) => ({ id: g.id, label: g.label })) },
+      } as Node),
+    );
+  };
+
   return (
     <div className="min-h-screen flex flex-col">
       <SiteHeader />
@@ -128,6 +217,12 @@ function Builder() {
           <div className="p-4 border-b border-border/60">
             <div className="text-xs uppercase tracking-widest text-muted-foreground">Library</div>
             <h2 className="mt-1 font-display text-2xl tracking-tight">Sui Protocols</h2>
+            <button
+              onClick={() => setDiscoverOpen(true)}
+              className="mt-3 w-full inline-flex items-center justify-center gap-2 rounded-lg bg-foreground text-background px-3 py-2 text-sm font-medium hover:opacity-90 transition"
+            >
+              <Sparkles className="h-3.5 w-3.5" /> Discover / Import
+            </button>
             <div className="mt-3 relative">
               <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
               <input
@@ -150,19 +245,36 @@ function Builder() {
 
         {/* Canvas */}
         <main className="flex-1 relative">
-          <div className="absolute top-3 right-3 z-10 flex gap-2">
+          <div className="absolute top-3 right-3 z-10 flex flex-wrap gap-2 justify-end">
             <button
-              className="inline-flex items-center gap-2 rounded-full bg-card border border-border px-4 py-2 text-sm font-medium shadow-[var(--shadow-soft)] hover:bg-secondary transition"
-              onClick={() => alert("Testnet simulation coming up — wire your flow first.")}
+              onClick={addPtb}
+              className="inline-flex items-center gap-2 rounded-full bg-card border border-border px-3.5 py-2 text-sm font-medium hover:bg-secondary transition"
+            >
+              <Layers className="h-4 w-4" /> Add PTB
+            </button>
+            <button
+              onClick={addGuardrail}
+              className="inline-flex items-center gap-2 rounded-full bg-card border border-border px-3.5 py-2 text-sm font-medium hover:bg-secondary transition"
+            >
+              <Shield className="h-4 w-4" /> Guardrails
+            </button>
+            <button
+              onClick={() => setSimulateOpen(true)}
+              className="inline-flex items-center gap-2 rounded-full bg-card border border-border px-3.5 py-2 text-sm font-medium shadow-[var(--shadow-soft)] hover:bg-secondary transition"
             >
               <Play className="h-4 w-4" /> Simulate
             </button>
             <button
               onClick={() => setExportOpen(true)}
-              className="inline-flex items-center gap-2 rounded-full bg-foreground text-background px-4 py-2 text-sm font-medium shadow-[var(--shadow-float)] hover:opacity-90 transition"
+              className="inline-flex items-center gap-2 rounded-full bg-foreground text-background px-3.5 py-2 text-sm font-medium shadow-[var(--shadow-float)] hover:opacity-90 transition"
             >
-              <Download className="h-4 w-4" /> Export
+              <Download className="h-4 w-4" /> Compile & export
             </button>
+          </div>
+
+          <div className="absolute top-3 left-3 z-10 rounded-full bg-card/80 backdrop-blur border border-border px-3 py-1.5 text-[11px] text-muted-foreground flex items-center gap-2">
+            <span className="inline-block h-1.5 w-1.5 rounded-full bg-mint-foreground" />
+            Drag to wire labeled ports (amount_in → amount_out)
           </div>
 
           <div className="absolute inset-0" onDrop={onDrop} onDragOver={onDragOver}>
@@ -197,7 +309,22 @@ function Builder() {
         </main>
       </div>
 
-      <AnimatePresence>{exportOpen && <ExportDialog nodes={nodes} onClose={() => setExportOpen(false)} />}</AnimatePresence>
+      <AnimatePresence>
+        {exportOpen && (
+          <ExportDialog nodes={nodes} guardrails={guardrails} onClose={() => setExportOpen(false)} />
+        )}
+        {discoverOpen && (
+          <DiscoverDialog onClose={() => setDiscoverOpen(false)} onImport={importDiscovered} />
+        )}
+        {simulateOpen && (
+          <SimulateDialog
+            nodes={nodes}
+            guardrails={guardrails}
+            onChange={setGuardrails}
+            onClose={() => setSimulateOpen(false)}
+          />
+        )}
+      </AnimatePresence>
     </div>
   );
 }
@@ -221,7 +348,10 @@ function ProtocolGroup({
   const colorCls = colorMap[p.color];
   return (
     <div className="rounded-xl border border-border/70 bg-card overflow-hidden">
-      <button onClick={() => setOpen((v) => !v)} className="w-full flex items-center justify-between px-3 py-2.5 hover:bg-secondary/60 transition">
+      <button
+        onClick={() => setOpen((v) => !v)}
+        className="w-full flex items-center justify-between px-3 py-2.5 hover:bg-secondary/60 transition"
+      >
         <div className="flex items-center gap-2">
           <span className={`h-6 w-6 rounded-md ${colorCls} flex items-center justify-center`}>
             <Box className="h-3.5 w-3.5" />
@@ -271,44 +401,84 @@ function ProtocolGroup({
   );
 }
 
-function ExportDialog({ nodes, onClose }: { nodes: Node[]; onClose: () => void }) {
+function ExportDialog({
+  nodes,
+  guardrails,
+  onClose,
+}: {
+  nodes: Node[];
+  guardrails: Guardrail[];
+  onClose: () => void;
+}) {
   const [tab, setTab] = useState<"mcp" | "skill" | "cli">("mcp");
   const actions = nodes.filter((n) => n.type === "action").map((n) => n.data as ActionNodeData);
 
   const mcp = useMemo(() => {
-    const tools = actions.map((a) => ({
-      name: `${a.protocolId}_${a.action.toLowerCase().replace(/\s+/g, "_")}`,
-      description: a.description,
-      inputSchema: {
-        type: "object",
-        properties: Object.fromEntries(a.inputs.map((i) => [i.key, { type: i.type === "number" ? "number" : "string", description: i.label }])),
-        required: a.inputs.map((i) => i.key),
+    const tools = actions.map((a) => {
+      const ports = a.ports;
+      const props = ports
+        ? Object.fromEntries(
+            ports.inputs.map((i) => [
+              i.key,
+              { type: i.type.startsWith("u") ? "number" : "string", description: `${i.role ?? i.label} (${i.type})` },
+            ]),
+          )
+        : Object.fromEntries(
+            a.inputs.map((i) => [i.key, { type: i.type === "number" ? "number" : "string", description: i.label }]),
+          );
+      const required = ports ? ports.inputs.map((i) => i.key) : a.inputs.map((i) => i.key);
+      const outputs = ports?.outputs.map((o) => ({ name: o.label, type: o.type, role: o.role }));
+      return {
+        name: `${a.protocolId}_${a.action.toLowerCase().replace(/\s+/g, "_")}`,
+        description: a.description,
+        inputSchema: { type: "object", properties: props, required },
+        ...(outputs ? { outputSchema: { outputs } } : {}),
+      };
+    });
+    return JSON.stringify(
+      {
+        name: "conduit-flow",
+        version: "0.1.0",
+        runtime: { network: "sui:testnet", build: "ptb", wallet: "agent" },
+        guardrails: guardrails.filter((g) => g.enabled).map((g) => g.id),
+        tools,
       },
-    }));
-    return JSON.stringify({ name: "conduit-flow", version: "0.1.0", tools }, null, 2);
-  }, [actions]);
+      null,
+      2,
+    );
+  }, [actions, guardrails]);
 
   const cli = useMemo(() => {
     return [
       "# Conduit CLI — generated",
       "conduit run <flow> [--input key=value ...]",
       "",
-      "Available steps:",
+      "Guardrails:",
+      ...guardrails.filter((g) => g.enabled).map((g) => `  - ${g.label}`),
+      "",
+      "Steps:",
       ...actions.map((a, i) => `  ${i + 1}. ${a.protocol} · ${a.action}`),
     ].join("\n");
-  }, [actions]);
+  }, [actions, guardrails]);
 
   const skill = useMemo(() => {
     return [
       "---",
       "name: conduit-flow",
-      `description: Run a Conduit flow over ${actions.length} Sui actions.`,
+      `description: Run a Conduit flow over ${actions.length} Sui actions, with guardrails enforced.`,
       "---",
       "",
       "## Steps",
       ...actions.map((a, i) => `${i + 1}. **${a.protocol} — ${a.action}**: ${a.description}`),
+      "",
+      "## Guardrails",
+      ...guardrails.filter((g) => g.enabled).map((g) => `- ${g.label}`),
+      "",
+      "## Runtime",
+      "The agent invokes the MCP tool with parameters; Conduit builds the PTB, simulates it,",
+      "checks guardrails, and executes via the wallet agent, returning structured results.",
     ].join("\n");
-  }, [actions]);
+  }, [actions, guardrails]);
 
   const content = tab === "mcp" ? mcp : tab === "cli" ? cli : skill;
 
@@ -330,10 +500,12 @@ function ExportDialog({ nodes, onClose }: { nodes: Node[]; onClose: () => void }
       >
         <div className="flex items-center justify-between px-5 py-4 border-b border-border">
           <div>
-            <div className="text-xs uppercase tracking-widest text-muted-foreground">Export flow</div>
+            <div className="text-xs uppercase tracking-widest text-muted-foreground">Compile flow</div>
             <h3 className="font-display text-2xl tracking-tight">Ship to your agent</h3>
           </div>
-          <button onClick={onClose} className="rounded-full p-1.5 hover:bg-secondary"><X className="h-4 w-4" /></button>
+          <button onClick={onClose} className="rounded-full p-1.5 hover:bg-secondary">
+            <X className="h-4 w-4" />
+          </button>
         </div>
         <div className="px-5 pt-4 flex gap-1">
           {[
